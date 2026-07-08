@@ -1,0 +1,70 @@
+# GitHub Actions workflow: rebuild the ESP32 Arduino libraries with TLS 1.3 enabled.
+#
+# HOW TO USE (no Linux needed on your PC):
+#   1. Create a free GitHub account if you don't have one (github.com).
+#   2. Create a new EMPTY repository, e.g. "esp32-tls13-build" (Public is fine).
+#   3. Add this file to the repo at the path:  .github/workflows/build.yml
+#      (Easiest: on the repo page, "Add file" -> "Create new file",
+#       name it  .github/workflows/build.yml , paste this content, Commit.)
+#   4. Go to the "Actions" tab -> select "Build ESP32 Arduino libs with TLS 1.3"
+#      -> "Run workflow".
+#   5. Wait for it to finish (green check, ~30-90 min). Open the run and download
+#      the artifact "esp32-arduino-libs-tls13" (a .zip) from the Summary page.
+#   6. Send Claude the zip's file listing; Claude will place the libs into your
+#      Arduino core so the IDE links against TLS 1.3. Then flash handt.ino as-is.
+
+name: Build ESP32 Arduino libs with TLS 1.3
+
+on:
+  workflow_dispatch: {}          # run manually from the Actions tab
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - name: Free up disk space on the runner
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL || true
+          df -h
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y git wget curl libssl-dev libncurses-dev flex bison gperf \
+            python3 python3-pip python3-venv python3-setuptools cmake ninja-build ccache jq
+
+      - name: Clone esp32-arduino-lib-builder
+        run: git clone --depth 1 https://github.com/espressif/esp32-arduino-lib-builder.git
+
+      - name: Enable TLS 1.3 in the mbedTLS config
+        run: |
+          # Append (no leading whitespace!) so Kconfig reads these cleanly.
+          {
+            echo ""
+            echo "# --- TLS 1.3 client support (added for allthings.lovable.app) ---"
+            echo "CONFIG_MBEDTLS_SSL_PROTO_TLS1_3=y"
+            echo "CONFIG_MBEDTLS_SSL_TLS1_3_COMPATIBILITY_MODE=y"
+            echo "CONFIG_MBEDTLS_CLIENT_SSL_SESSION_TICKETS=y"
+          } >> esp32-arduino-lib-builder/configs/defconfig.common
+          echo "===== tail of defconfig.common ====="
+          tail -n 12 esp32-arduino-lib-builder/configs/defconfig.common
+
+      - name: Build (esp32 target only)
+        working-directory: esp32-arduino-lib-builder
+        run: ./build.sh -t esp32
+
+      - name: Prove TLS 1.3 ended up in the generated config
+        working-directory: esp32-arduino-lib-builder
+        run: |
+          echo "===== MBEDTLS_SSL_PROTO_TLS1_3 in all generated sdkconfig files ====="
+          find . -name "sdkconfig*" -exec grep -H "MBEDTLS_SSL_PROTO_TLS1_3" {} \; || echo "NONE FOUND - check the build log"
+
+      - name: Upload the rebuilt libraries
+        uses: actions/upload-artifact@v4
+        with:
+          name: esp32-arduino-libs-tls13
+          if-no-files-found: warn
+          path: |
+            esp32-arduino-lib-builder/out/**
+            esp32-arduino-lib-builder/tools/esp32-arduino-libs/**
