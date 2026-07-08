@@ -24,6 +24,7 @@ jobs:
     timeout-minutes: 180
     env:
       GIT_TERMINAL_PROMPT: "0"   # never hang waiting for a username; fail fast instead
+      AR_REPO: espressif/arduino-esp32   # use Espressif's repo, not the CI owner's fork
     steps:
       - name: Authenticate git to GitHub (avoids clone rate-limit / username prompt)
         env:
